@@ -77,6 +77,7 @@ import {
 } from "./fmarket-inbox.js";
 import { faiGameTest } from "./fai-game-test.js";
 import fmarketWithdraw from "./fmarket-withdraw.js";
+import faiGenerateNotesRouter from "./fai-generate-notes.js";
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -308,6 +309,9 @@ app.post(
 
   }
 );
+
+// FAI Generate notes
+app.use(faiGenerateNotesRouter);
 
 // ------------------------------
 // FMARKET
