@@ -12,6 +12,9 @@ const MODELS = [
   "gemini-3.1-pro-preview"
 ];
 
+// Tracks which model should start the next request.
+let nextModelIndex = 0;
+
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: {
@@ -47,11 +50,16 @@ function validateResult(data) {
     throw new Error("Gemini returned an invalid notes structure.");
   }
 
+  if (data.sessions.length === 0) {
+    throw new Error("Gemini returned no study sessions.");
+  }
+
   for (const session of data.sessions) {
     if (
       typeof session.session_number !== "number" ||
       typeof session.title !== "string" ||
-      typeof session.content !== "string"
+      typeof session.content !== "string" ||
+      !session.content.trim()
     ) {
       throw new Error("A generated session has an invalid structure.");
     }
@@ -90,6 +98,24 @@ router.post(
           success: false,
           error: "Please provide notes or upload a file."
         });
+      }
+
+      // Validate files before contacting Gemini.
+      const supportedTypes = [
+        "image/jpeg",
+        "image/png",
+        "image/webp",
+        "application/pdf",
+        "text/plain"
+      ];
+
+      for (const file of files) {
+        if (!supportedTypes.includes(file.mimetype)) {
+          return res.status(400).json({
+            success: false,
+            error: `Unsupported file type: ${file.originalname}. Use JPG, PNG, WEBP, PDF or TXT.`
+          });
+        }
       }
 
       const parts = [];
@@ -140,7 +166,7 @@ Do not leave out any part of it.
 
 BEGIN TYPED SOURCE:
 
-${noteContent || "[No typed notes supplied. Read the uploaded files.]"} 
+${noteContent || "[No typed notes supplied. Read the uploaded files.]"}
 
 END TYPED SOURCE.
 
@@ -253,20 +279,6 @@ ${file.buffer.toString("utf8")}
           continue;
         }
 
-        const supportedTypes = [
-          "image/jpeg",
-          "image/png",
-          "image/webp",
-          "application/pdf"
-        ];
-
-        if (!supportedTypes.includes(mime)) {
-          return res.status(400).json({
-            success: false,
-            error: `Unsupported file type: ${file.originalname}. Use JPG, PNG, WEBP, PDF or TXT.`
-          });
-        }
-
         parts.push({
           text: `Read and transcribe all readable content from: ${file.originalname}`
         });
@@ -279,11 +291,34 @@ ${file.buffer.toString("utf8")}
         });
       }
 
-      let lastError = "All Gemini models failed.";
+      // ROUND ROBIN MODEL SELECTION
+      const startIndex = nextModelIndex;
 
-      // Try each model until one succeeds.
-      for (const model of MODELS) {
+      nextModelIndex =
+        (nextModelIndex + 1) % MODELS.length;
+
+      // Rotate model order for this request.
+      const modelOrder = MODELS.map((_, index) => {
+        return MODELS[
+          (startIndex + index) % MODELS.length
+        ];
+      });
+
+      console.log(
+        "FAI model order:",
+        modelOrder.join(" -> ")
+      );
+
+      let lastError = "All Gemini models failed.";
+      let attemptedModels = [];
+
+      // Try models in round-robin order.
+      for (const model of modelOrder) {
+        attemptedModels.push(model);
+
         try {
+          console.log(`FAI trying model: ${model}`);
+
           const response = await fetch(
             `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
             {
@@ -312,7 +347,7 @@ ${file.buffer.toString("utf8")}
             lastError = await response.text();
 
             console.error(
-              `Gemini model ${model} failed:`,
+              `Model ${model} failed with status ${response.status}:`,
               lastError
             );
 
@@ -328,7 +363,11 @@ ${file.buffer.toString("utf8")}
               .trim();
 
           if (!answer) {
-            lastError = `Model ${model} returned an empty response.`;
+            lastError =
+              `Model ${model} returned an empty response.`;
+
+            console.error(lastError);
+
             continue;
           }
 
@@ -337,20 +376,26 @@ ${file.buffer.toString("utf8")}
           try {
             noteData = JSON.parse(cleanJson(answer));
             validateResult(noteData);
+
           } catch (error) {
             lastError = error.message;
 
             console.error(
-              `Invalid JSON from ${model}:`,
-              answer.slice(0, 1000)
+              `Invalid response from ${model}:`,
+              answer.slice(0, 1500)
             );
 
             continue;
           }
 
+          console.log(
+            `FAI successfully generated notes using ${model}`
+          );
+
           return res.status(200).json({
             ...noteData,
-            model
+            model,
+            attempted_models: attemptedModels
           });
 
         } catch (error) {
@@ -366,7 +411,8 @@ ${file.buffer.toString("utf8")}
       return res.status(502).json({
         success: false,
         error: "FAI could not generate your notes.",
-        details: lastError
+        details: lastError,
+        attempted_models: attemptedModels
       });
 
     } catch (error) {
@@ -374,10 +420,12 @@ ${file.buffer.toString("utf8")}
 
       return res.status(500).json({
         success: false,
-        error: "Something went wrong while generating your notes."
+        error: "Something went wrong while generating your notes.",
+        details: error.message
       });
     }
   }
 );
 
 export default router;
+        
