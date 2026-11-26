@@ -12,7 +12,6 @@ const MODELS = [
   "gemini-3.1-pro-preview"
 ];
 
-// Tracks which model should start the next request.
 let nextModelIndex = 0;
 
 const upload = multer({
@@ -22,6 +21,10 @@ const upload = multer({
     files: 20
   }
 });
+
+/* =========================
+   JSON CLEANING
+========================= */
 
 function cleanJson(answer) {
   let cleaned = answer.trim();
@@ -39,34 +42,47 @@ function cleanJson(answer) {
   return cleaned.slice(first, last + 1);
 }
 
+/* =========================
+   RESULT VALIDATION
+========================= */
+
 function validateResult(data) {
   if (
     !data ||
     typeof data !== "object" ||
     Array.isArray(data) ||
-    data.success !== true ||
-    !Array.isArray(data.sessions)
+    typeof data.title !== "string" ||
+    !data.title.trim() ||
+    !Array.isArray(data.sections) ||
+    data.sections.length === 0
   ) {
     throw new Error("Gemini returned an invalid notes structure.");
   }
 
-  if (data.sessions.length === 0) {
-    throw new Error("Gemini returned no study sessions.");
+  for (const section of data.sections) {
+    if (
+      typeof section.title !== "string" ||
+      !section.title.trim() ||
+      typeof section.content !== "string" ||
+      !section.content.trim()
+    ) {
+      throw new Error("A generated section has an invalid structure.");
+    }
   }
 
-  for (const session of data.sessions) {
-    if (
-      typeof session.session_number !== "number" ||
-      typeof session.title !== "string" ||
-      typeof session.content !== "string" ||
-      !session.content.trim()
-    ) {
-      throw new Error("A generated session has an invalid structure.");
-    }
+  if (
+    data.unreadable_content !== undefined &&
+    !Array.isArray(data.unreadable_content)
+  ) {
+    throw new Error("Invalid unreadable_content structure.");
   }
 
   return true;
 }
+
+/* =========================
+   GENERATE NOTES
+========================= */
 
 router.post(
   "/fai-generate-notes",
@@ -100,7 +116,10 @@ router.post(
         });
       }
 
-      // Validate files before contacting Gemini.
+      /* =========================
+         FILE VALIDATION
+      ========================= */
+
       const supportedTypes = [
         "image/jpeg",
         "image/png",
@@ -118,14 +137,24 @@ router.post(
         }
       }
 
+      /* =========================
+         BUILD GEMINI PROMPT
+      ========================= */
+
       const parts = [];
 
       parts.push({
         text: `
-You are FAI, an exact study-note transcription and organisation engine.
+You are FAI, an intelligent study-note organisation engine.
 
-TASK:
-Organise the supplied study material into manageable study sessions.
+YOUR TASK:
+
+Organise the supplied lecture material into a properly
+structured study note containing multiple sections.
+
+The final result will be displayed to students as separate
+study cards. Each section must therefore be an independent
+object in the JSON sections array.
 
 TOPIC:
 ${topic}
@@ -136,33 +165,27 @@ MOST IMPORTANT RULE: PRESERVE ORIGINAL WORDING
 
 The supplied material is the source of truth.
 
-Do NOT summarise it.
-Do NOT paraphrase it.
-Do NOT simplify it.
-Do NOT rewrite it.
+Do NOT summarise.
+Do NOT paraphrase.
+Do NOT simplify.
+Do NOT rewrite.
 Do NOT correct grammar or spelling.
 Do NOT replace words with synonyms.
 Do NOT remove repeated information.
 Do NOT add explanations or outside information.
 
-Preserve the original wording, punctuation, numbers, formulas,
-symbols, names, dates and examples wherever readable.
+Preserve the original wording, punctuation, numbers,
+formulas, symbols, names, dates and examples wherever
+readable.
 
-You may create session titles and divide the material into
-logical sections. These titles must not change the source content.
+You may create suitable section titles, but the content
+inside each section must retain the original source wording.
 
 ==================================================
 TYPED NOTES
 ==================================================
 
-The following is the user's typed source material.
-
-Preserve it word-for-word.
-
-If it contains multiple paragraphs, preserve their order and
-paragraph separation.
-
-Do not leave out any part of it.
+Preserve the following typed material word-for-word.
 
 BEGIN TYPED SOURCE:
 
@@ -180,43 +203,58 @@ For images:
 - Read all visible text.
 - Read handwritten text when legible.
 - Inspect diagrams, tables, labels and formulas.
-- Transcribe readable content as accurately as possible.
+- Transcribe readable content accurately.
 - Do not guess words that cannot be read.
 
 For PDFs:
 - Read every supplied page.
-- Preserve the original order.
+- Preserve the original page order.
 - Extract all readable educational content.
 
 For text files:
 - Preserve the original text.
 
 If something is unreadable, do not invent it.
-Record a brief description of the unreadable part in
-"unreadable_content".
+Record a brief description in "unreadable_content".
 
 If typed notes and uploaded files both exist, preserve both.
 Do not silently remove repeated or conflicting information.
 
 ==================================================
-STUDY SESSION ORGANISATION
+SECTION ORGANISATION
 ==================================================
 
-Divide the material into logical study sessions.
+Divide the material into logical study sections.
 
-Each session should contain a manageable amount of material.
-Aim for approximately 400–800 words per session when possible.
+IMPORTANT:
 
-However:
-- Do not cut off sentences.
+The sections array determines how many separate cards
+the student sees.
+
+Each section must have:
+
+- title: A meaningful heading for that section.
+- content: The original source material belonging to it.
+
+For short notes:
+- Create a reasonable number of sections.
+- Do not split every sentence into a separate section.
+- Do not create unnecessary sections.
+
+For long notes:
+- Create as many sections as necessary.
+- Keep each section focused on one main subject.
+- Aim for approximately 300–700 words per section when possible.
+- A section may be longer when necessary to keep related
+  information together.
 - Do not remove information to meet a word limit.
-- Keep related paragraphs together.
-- Preserve the original order of the source material.
-- Create additional sessions when necessary.
-- Do not force a short note into unnecessary sessions.
 
-The content of each session must consist of the original
-source wording, not a summary.
+Preserve the original order of the material.
+
+Do not combine the entire lecture note into one section
+when it clearly contains several different topics.
+
+Do not create empty sections.
 
 ==================================================
 STRICT JSON OUTPUT
@@ -231,43 +269,61 @@ No explanation outside the JSON.
 Use exactly this structure:
 
 {
-  "success": true,
-  "topic": "${topic.replace(/"/g, '\\"')}",
-  "sessions": [
+  "title": "A suitable title for the study note",
+  "sections": [
     {
-      "session_number": 1,
-      "title": "Session title",
-      "content": "Original source material word-for-word"
+      "title": "Definition of the Topic",
+      "content": "Original source material word-for-word."
+    },
+    {
+      "title": "History and Development",
+      "content": "Original source material word-for-word."
     }
   ],
   "unreadable_content": []
 }
 
-The "sessions" array must contain every readable part of
+The title should describe the complete study note.
+
+The sections array must contain every readable part of
 the supplied material.
 
-The "content" field must preserve the source wording.
+Each separate topic or logical subject should have its
+own section when appropriate.
 
-The "unreadable_content" field must be an array of brief
+The content fields must preserve the original wording.
+
+The unreadable_content field must be an array of brief
 descriptions of material that could not be read.
+
 If everything was readable, return an empty array.
 
-Do not include university, course, uploader, or other metadata.
+Do not include university, course, uploaded_by, files,
+or other metadata. The server will add those fields.
+
+==================================================
+FINAL VERIFICATION
+==================================================
 
 Before returning, verify that:
+
 1. Every supplied source was processed.
 2. No readable information was omitted.
-3. The original wording was preserved.
-4. Sessions are in the correct order.
-5. The response is valid JSON.
+3. Original wording was preserved.
+4. Sections are logically separated.
+5. Long notes have multiple sections where appropriate.
+6. Sections are in the correct order.
+7. No section has empty content.
+8. The response is valid JSON.
 `
       });
 
-      // Process uploaded files.
-      for (const file of files) {
-        const mime = file.mimetype;
+      /* =========================
+         PROCESS UPLOADED FILES
+      ========================= */
 
-        if (mime === "text/plain") {
+      for (const file of files) {
+        if (file.mimetype === "text/plain") {
           parts.push({
             text: `
 UPLOADED TEXT FILE: ${file.originalname}
@@ -285,19 +341,21 @@ ${file.buffer.toString("utf8")}
 
         parts.push({
           inline_data: {
-            mime_type: mime,
+            mime_type: file.mimetype,
             data: file.buffer.toString("base64")
           }
         });
       }
 
-      // ROUND ROBIN MODEL SELECTION
+      /* =========================
+         ROUND ROBIN MODEL SELECTION
+      ========================= */
+
       const startIndex = nextModelIndex;
 
       nextModelIndex =
         (nextModelIndex + 1) % MODELS.length;
 
-      // Rotate model order for this request.
       const modelOrder = MODELS.map((_, index) => {
         return MODELS[
           (startIndex + index) % MODELS.length
@@ -310,9 +368,12 @@ ${file.buffer.toString("utf8")}
       );
 
       let lastError = "All Gemini models failed.";
-      let attemptedModels = [];
+      const attemptedModels = [];
 
-      // Try models in round-robin order.
+      /* =========================
+         TRY MODELS
+      ========================= */
+
       for (const model of modelOrder) {
         attemptedModels.push(model);
 
@@ -367,7 +428,6 @@ ${file.buffer.toString("utf8")}
               `Model ${model} returned an empty response.`;
 
             console.error(lastError);
-
             continue;
           }
 
@@ -392,9 +452,32 @@ ${file.buffer.toString("utf8")}
             `FAI successfully generated notes using ${model}`
           );
 
+          /* =========================
+             RETURN ADMIN-COMPATIBLE NOTE
+          ========================= */
+
           return res.status(200).json({
-            ...noteData,
+            success: true,
+
+            university: "Not specified",
+
+            course: "Not specified",
+
+            topic,
+
+            title: noteData.title,
+
+            uploaded_by: "Student",
+
+            sections: noteData.sections,
+
+            files: [],
+
+            unreadable_content:
+              noteData.unreadable_content || [],
+
             model,
+
             attempted_models: attemptedModels
           });
 
@@ -428,4 +511,4 @@ ${file.buffer.toString("utf8")}
 );
 
 export default router;
-        
+      
