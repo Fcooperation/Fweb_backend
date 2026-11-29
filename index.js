@@ -95,6 +95,19 @@ const upload = multer({
   }
 });
 
+/* =========================
+   DOMKINGS IMAGE UPLOAD
+========================= */
+
+const domkingsUpload = multer({
+  storage: multer.memoryStorage(),
+
+  limits: {
+    files: 1,
+    fileSize: 8 * 1024 * 1024
+  }
+});
+
 // ------------------------------
 // Logging middleware
 // ------------------------------
@@ -315,7 +328,11 @@ app.post(
 app.use(faiGenerateNotesRouter);
 
 // DOMKINGS
-app.post("/domkings", domkings);
+app.post(
+  "/domkings",
+  domkingsUpload.single("image"),
+  domkings
+);
 
 // ------------------------------
 // FMARKET
