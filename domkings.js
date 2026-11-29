@@ -1,53 +1,25 @@
 
 /* DOMKINGS ENTERPRISE
-   Backend routes and test data
+   Backend routes and Supabase integration
 */
 
-const testProducts = [
-  {
-    id: 1,
-    name: "20,000mAh Power Bank",
-    type: "powerbank",
-    price: 25000,
-    image: "https://placehold.co/600x600?text=Power+Bank",
-    description: "High-capacity portable power bank."
-  },
-  {
-    id: 2,
-    name: "10,000mAh Power Bank",
-    type: "powerbank",
-    price: 15000,
-    image: "https://placehold.co/600x600?text=Power+Bank+10K",
-    description: "Compact power bank for everyday use."
-  },
-  {
-    id: 3,
-    name: "Type-C Charging Cable",
-    type: "charger",
-    chargerType: "cord",
-    price: 3500,
-    image: "https://placehold.co/600x600?text=Type-C+Cable",
-    description: "Durable Type-C charging cable."
-  },
-  {
-    id: 4,
-    name: "Fast Charging Set",
-    type: "charger",
-    chargerType: "complete",
-    price: 8500,
-    image: "https://placehold.co/600x600?text=Complete+Charger",
-    description: "Complete fast charging set."
-  },
-  {
-    id: 5,
-    name: "20W Fast Charger Head",
-    type: "charger",
-    chargerType: "head",
-    price: 6000,
-    image: "https://placehold.co/600x600?text=Charger+Head",
-    description: "20W fast charging adapter."
-  }
-];
+import { createClient } from "@supabase/supabase-js";
+
+/* =========================
+   SUPABASE CONNECTION
+========================= */
+
+const supabaseUrl = process.env.SUPABASE_URL;
+const supabaseKey = process.env.SUPABASE_KEY;
+
+if (!supabaseUrl || !supabaseKey) {
+  throw new Error("DOMKINGS: Supabase environment variables are missing.");
+}
+
+const supabase = createClient(
+  supabaseUrl,
+  supabaseKey
+);
 
 
 /* =========================
@@ -60,12 +32,80 @@ export default async function domkings(req, res) {
 
     switch (action) {
 
-      case "load_products":
+      /* =========================
+         LOAD PRODUCTS
+      ========================= */
+
+      case "load_products": {
+
+        const { data, error } = await supabase
+          .from("domkings_products")
+          .select(`
+            id,
+            name,
+            description,
+            type,
+            charger_type,
+            price,
+            image_url,
+            stock_quantity,
+            is_available,
+            brand,
+            capacity,
+            color,
+            created_at
+          `)
+          .eq("is_available", true)
+          .order("created_at", { ascending: false });
+
+        if (error) {
+          console.error(
+            "DOMKINGS: Product loading error:",
+            error
+          );
+
+          return res.status(500).json({
+            success: false,
+            message: "Unable to load products."
+          });
+        }
+
+        // Format database records for the frontend
+        const products = (data || []).map(product => ({
+          id: product.id,
+          name: product.name,
+          description: product.description,
+
+          type: product.type,
+          chargerType: product.charger_type,
+
+          price: product.price,
+
+          image: product.image_url,
+          image_url: product.image_url,
+
+          stockQuantity: product.stock_quantity,
+          isAvailable: product.is_available,
+
+          brand: product.brand,
+          capacity: product.capacity,
+          color: product.color,
+
+          createdAt: product.created_at
+        }));
+
         return res.status(200).json({
           success: true,
           message: "DOMKINGS products loaded successfully.",
-          products: testProducts
+          total: products.length,
+          products
         });
+      }
+
+
+      /* =========================
+         INVALID ACTION
+      ========================= */
 
       default:
         return res.status(400).json({
@@ -76,11 +116,14 @@ export default async function domkings(req, res) {
     }
 
   } catch (error) {
-    console.error("DOMKINGS BACKEND ERROR:", error);
+    console.error(
+      "DOMKINGS BACKEND ERROR:",
+      error
+    );
 
     return res.status(500).json({
       success: false,
       message: "An internal server error occurred."
     });
   }
-          }
+                                          }
