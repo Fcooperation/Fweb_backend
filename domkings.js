@@ -44,6 +44,71 @@ function uploadToCloudinary(buffer) {
 }
 
 /* =========================
+   PAYSTACK SETTINGS
+========================= */
+
+const PAYSTACK_SECRET_KEY =
+  process.env.PAYSTACK_SECRET_KEY;
+
+const PAYSTACK_BASE_URL =
+  process.env.PAYSTACK_BASE_URL ||
+  "https://api.paystack.co";
+
+const DOMKINGS_CALLBACK_URL =
+  process.env.DOMKINGS_CALLBACK_URL;
+
+// DOMKINGS earns 1% service fee per order.
+const DOMKINGS_SERVICE_RATE = 0.01;
+
+// Paystack local Nigerian transaction rate.
+const PAYSTACK_RATE = 0.015;
+const PAYSTACK_FLAT_FEE = 100;
+const PAYSTACK_MAX_FEE = 2000;
+
+/* =========================
+   PAYMENT AMOUNT CALCULATOR
+========================= */
+
+function calculateDomkingsPayment(productTotal) {
+  const serviceFee = Math.ceil(
+    productTotal * DOMKINGS_SERVICE_RATE
+  );
+
+  const amountBeforePaystack =
+    productTotal + serviceFee;
+
+  // Gross up to cover Paystack's percentage fee.
+  let customerTotal = Math.ceil(
+    amountBeforePaystack / (1 - PAYSTACK_RATE)
+  );
+
+  // Add Paystack's ₦100 flat fee when applicable.
+  if (customerTotal >= 2500) {
+    customerTotal = Math.ceil(
+      (amountBeforePaystack + PAYSTACK_FLAT_FEE) /
+      (1 - PAYSTACK_RATE)
+    );
+  }
+
+  let paystackFee =
+    customerTotal - amountBeforePaystack;
+
+  // Paystack's local transaction fee cap.
+  if (paystackFee > PAYSTACK_MAX_FEE) {
+    paystackFee = PAYSTACK_MAX_FEE;
+    customerTotal =
+      amountBeforePaystack + PAYSTACK_MAX_FEE;
+  }
+
+  return {
+    productTotal,
+    serviceFee,
+    paystackFee,
+    customerTotal
+  };
+}
+
+/* =========================
    DOMKINGS
 ========================= */
 
