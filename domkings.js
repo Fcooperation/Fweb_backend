@@ -312,6 +312,87 @@ export default async function domkings(req, res) {
       });
     }
 
+        /* =========================
+       RETRIEVE ORDERS
+    ========================= */
+
+    if (action === "retrieve_orders") {
+      const accountId = String(
+        req.body.account_id ?? ""
+      ).trim();
+
+      const page = Math.max(
+        1,
+        parseInt(req.body.page, 10) || 1
+      );
+
+      const limit = Math.min(
+        20,
+        Math.max(1, parseInt(req.body.limit, 10) || 20)
+      );
+
+      if (!accountId) {
+        return res.status(400).json({
+          success: false,
+          message: "Please sign in to view your orders."
+        });
+      }
+
+      const from = (page - 1) * limit;
+
+      /*
+        Fetch one extra order to determine
+        whether another page exists.
+      */
+
+      const to = from + limit;
+
+      const { data, error } = await supabase
+        .from("domkings_orders")
+        .select("*")
+        .eq("account_id", accountId)
+        .order("created_at", { ascending: false })
+        .range(from, to);
+
+      if (error) {
+        console.error(
+          "DOMKINGS order retrieval error:",
+          error
+        );
+
+        return res.status(500).json({
+          success: false,
+          message: "Unable to retrieve your orders."
+        });
+      }
+
+      const hasMore = data.length > limit;
+
+      const orders = data
+        .slice(0, limit)
+        .map(order => ({
+          id: order.id,
+          product_id: order.product_id,
+          product_name: order.product_name,
+          product_image: order.product_image,
+          unit_price: order.unit_price,
+          quantity: order.quantity,
+          status: order.status,
+          created_at: order.created_at,
+          updated_at: order.updated_at
+        }));
+
+      return res.json({
+        success: true,
+        orders,
+        pagination: {
+          page,
+          limit,
+          has_more: hasMore
+        }
+      });
+    }
+
     return res.status(400).json({
       success: false,
       message: "Invalid DOMKINGS action."
