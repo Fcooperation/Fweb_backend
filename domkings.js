@@ -56,67 +56,65 @@ export default async function domkings(req, res) {
        EXISTING RETRIEVAL LOGIC
     ========================= */
 
-    
-if (action === "load_products") {
-  const page = Math.max(
-    1,
-    parseInt(req.body.page, 10) || 1
-  );
-
-  const limit = Math.min(
-    20,
-    Math.max(1, parseInt(req.body.limit, 10) || 20)
-  );
-
-  const from = (page - 1) * limit;
-  const to = from + limit - 1;
-
-  const { data, error, count } = await supabase
-    .from("domkings_products")
-    .select("*", { count: "exact" })
-    .eq("is_available", true)
-    .order("created_at", { ascending: false })
-    .range(from, to);
-
-  if (error) {
-    console.error("DOMKINGS product retrieval error:", error);
-
-    return res.status(500).json({
-      success: false,
-      message: "Unable to load products."
-    });
-  }
-
-  const products = data.map(product => ({
-    id: product.id,
-    name: product.name,
-    description: product.description,
-    type: product.type,
-    chargerType: product.charger_type,
-    price: product.price,
-    image: product.image_url,
-    image_url: product.image_url,
-    stock_quantity: product.stock_quantity,
-    brand: product.brand,
-    capacity: product.capacity,
-    color: product.color
-  }));
-
-  return res.json({
-    success: true,
-    products,
-    pagination: {
-      page,
-      limit,
-      total: count || 0,
-      totalPages: Math.max(
+    if (action === "load_products") {
+      const page = Math.max(
         1,
-        Math.ceil((count || 0) / limit)
-      )
-    }
-  });
-}
+        parseInt(req.body.page, 10) || 1
+      );
 
+      const limit = Math.min(
+        20,
+        Math.max(1, parseInt(req.body.limit, 10) || 20)
+      );
+
+      const from = (page - 1) * limit;
+      const to = from + limit - 1;
+
+      const { data, error, count } = await supabase
+        .from("domkings_products")
+        .select("*", { count: "exact" })
+        .eq("is_available", true)
+        .order("created_at", { ascending: false })
+        .range(from, to);
+
+      if (error) {
+        console.error("DOMKINGS product retrieval error:", error);
+
+        return res.status(500).json({
+          success: false,
+          message: "Unable to load products."
+        });
+      }
+
+      const products = data.map(product => ({
+        id: product.id,
+        name: product.name,
+        description: product.description,
+        type: product.type,
+        chargerType: product.charger_type,
+        price: product.price,
+        image: product.image_url,
+        image_url: product.image_url,
+        stock_quantity: product.stock_quantity,
+        brand: product.brand,
+        capacity: product.capacity,
+        color: product.color
+      }));
+
+      return res.json({
+        success: true,
+        products,
+        pagination: {
+          page,
+          limit,
+          total: count || 0,
+          totalPages: Math.max(
+            1,
+            Math.ceil((count || 0) / limit)
+          )
+        }
+      });
+    }
 
     /* =========================
        ADD PRODUCT
@@ -249,6 +247,71 @@ if (action === "load_products") {
       });
     }
 
+    /* =========================
+       ORDER PRODUCT
+    ========================= */
+
+    if (action === "order_products") {
+      const accountId = String(
+        req.body.account_id ?? ""
+      ).trim();
+
+      const productId = Number(req.body.product_id);
+
+      if (!accountId) {
+        return res.status(400).json({
+          success: false,
+          message: "Please sign in before placing an order."
+        });
+      }
+
+      if (
+        !Number.isSafeInteger(productId) ||
+        productId <= 0
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid product ID."
+        });
+      }
+
+      const { data, error } = await supabase.rpc(
+        "create_domkings_order",
+        {
+          p_account_id: accountId,
+          p_product_id: productId
+        }
+      );
+
+      if (error) {
+        console.error("DOMKINGS order error:", error);
+
+        const message = error.message || "";
+
+        if (
+          message.includes("out of stock") ||
+          message.includes("unavailable") ||
+          message.includes("Product not found")
+        ) {
+          return res.status(400).json({
+            success: false,
+            message
+          });
+        }
+
+        return res.status(500).json({
+          success: false,
+          message: "Unable to place your order. Please try again."
+        });
+      }
+
+      return res.status(201).json({
+        success: true,
+        message: "Your order has been placed successfully.",
+        order: data
+      });
+    }
+
     return res.status(400).json({
       success: false,
       message: "Invalid DOMKINGS action."
@@ -262,4 +325,5 @@ if (action === "load_products") {
       message: error.message || "An unexpected error occurred."
     });
   }
-              }
+            }
+            
