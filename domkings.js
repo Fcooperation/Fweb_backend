@@ -1,8 +1,7 @@
-
 import "dotenv/config";
-
 import { createClient } from "@supabase/supabase-js";
 import { v2 as cloudinary } from "cloudinary";
+import crypto from "crypto";
 
 const supabase = createClient(
   process.env.SUPABASE_URL,
@@ -550,9 +549,9 @@ if (action === "complete_order") {
   );
 
   const reference =
-    `DK_${Date.now()}_${crypto
-      .randomBytes(6)
-      .toString("hex")}`;
+  `DK_${Date.now()}_${crypto
+    .randomBytes(6)
+    .toString("hex")}`;
 
   // Save payment details before contacting Paystack.
   const { error: updateError } = await supabase
