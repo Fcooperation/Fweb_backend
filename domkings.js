@@ -774,6 +774,62 @@ if (action === "verify_order_payment") {
   });
       }
 
+    
+/* =========================
+   SET DELIVERY LOCATION
+========================= */
+
+if (action === "set_delivery_location") {
+  const accountId = String(
+    req.body.account_id || ""
+  ).trim();
+
+  const deliveryLocation = String(
+    req.body.delivery_location || ""
+  ).trim();
+
+  if (!accountId) {
+    return res.status(400).json({
+      success: false,
+      message: "Account ID is required."
+    });
+  }
+
+  if (
+    deliveryLocation.length < 5 ||
+    deliveryLocation.length > 500
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: "Please provide a valid delivery address."
+    });
+  }
+
+  const normalizeLocation = value =>
+    String(value || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, "");
+
+  const defaultPickupLocation =
+    "Shop12 Oseni Plaza beside New Age Plaza, Alaba International Market, Ojo-Lagos";
+
+  const isPickupLocation =
+    normalizeLocation(deliveryLocation) ===
+    normalizeLocation(defaultPickupLocation);
+
+  return res.status(200).json({
+    success: true,
+    message: isPickupLocation
+      ? "Alaba pickup location selected."
+      : "Delivery location received successfully.",
+    delivery_location: deliveryLocation,
+    location_type: isPickupLocation
+      ? "pickup"
+      : "delivery"
+  });
+}
+
+
     return res.status(400).json({
       success: false,
       message: "Invalid DOMKINGS action."
