@@ -734,6 +734,7 @@ if (action === "complete_order") {
     await supabase
       .from("domkings_orders")
 
+  
 /* =========================
    COMPLETE ORDER
    INITIALIZE PAYMENT
@@ -772,19 +773,13 @@ if (action === "complete_order") {
     });
   }
 
-  if (!PAYSTACK_SECRET_KEY) {
+  if (!PAYSTACK_SECRET_KEY || !DOMKINGS_CALLBACK_URL) {
     throw new Error(
-      "Paystack secret key is not configured."
+      "Paystack configuration is incomplete."
     );
   }
 
-  if (!DOMKINGS_CALLBACK_URL) {
-    throw new Error(
-      "DOMKINGS callback URL is not configured."
-    );
-  }
-
-  // Retrieve this customer's specific order.
+  // Retrieve this customer's order.
   const { data: order, error: orderError } =
     await supabase
       .from("domkings_orders")
@@ -793,9 +788,7 @@ if (action === "complete_order") {
       .eq("account_id", accountId)
       .maybeSingle();
 
-  if (orderError) {
-    throw orderError;
-  }
+  if (orderError) throw orderError;
 
   if (!order) {
     return res.status(404).json({
@@ -821,7 +814,7 @@ if (action === "complete_order") {
     });
   }
 
-  // A saved delivery location is required.
+  // Require a saved delivery location.
   const deliveryLocation = String(
     order.delivery_location || ""
   ).trim();
@@ -833,7 +826,7 @@ if (action === "complete_order") {
     });
   }
 
-  // Retrieve the real product type from Supabase.
+  // Get the actual product type from the database.
   const { data: product, error: productError } =
     await supabase
       .from("domkings_products")
@@ -841,14 +834,12 @@ if (action === "complete_order") {
       .eq("id", order.product_id)
       .maybeSingle();
 
-  if (productError) {
-    throw productError;
-  }
+  if (productError) throw productError;
 
   if (!product) {
     return res.status(404).json({
       success: false,
-      message: "The ordered product could not be found."
+      message: "Ordered product not found."
     });
   }
 
@@ -868,7 +859,7 @@ if (action === "complete_order") {
     });
   }
 
-  // Calculate delivery fee on the server.
+  // Calculate delivery fee using the saved address.
   let deliveryFee;
 
   try {
@@ -884,7 +875,7 @@ if (action === "complete_order") {
     });
   }
 
-  // Calculate the complete payment amount.
+  // Calculate the complete payment.
   const payment = calculateDomkingsPayment(
     productTotal,
     deliveryFee
@@ -895,24 +886,24 @@ if (action === "complete_order") {
       .randomBytes(6)
       .toString("hex")}`;
 
-  // Save the payment breakdown against this order.
-  const { error: updateError } = await supabase
-    .from("domkings_orders")
-    .update({
-      payment_reference: reference,
-      payment_status: "pending",
-      payment_amount: payment.customerTotal,
-      delivery_fee: payment.deliveryFee,
-      service_fee: payment.serviceFee,
-      updated_at: new Date().toISOString()
-    })
-    .eq("id", order.id)
-    .eq("account_id", accountId);
+  // Save the payment breakdown.
+  const { error: updateError } =
+    await supabase
+      .from("domkings_orders")
+      .update({
+        payment_reference: reference,
+        payment_status: "pending",
+        payment_amount: payment.customerTotal,
+        delivery_fee: payment.deliveryFee,
+        service_fee: payment.serviceFee,
+        updated_at: new Date().toISOString()
+      })
+      .eq("id", order.id)
+      .eq("account_id", accountId);
 
-  if (updateError) {
-    throw updateError;
-  }
+  if (updateError) throw updateError;
 
+  // Initialize Paystack.
   let paystackResponse;
 
   try {
@@ -933,28 +924,19 @@ if (action === "complete_order") {
           metadata: {
             domkings_order_id: order.id,
             domkings_account_id: accountId,
-            product_name: order.product_name,
-            product_id: order.product_id,
             product_total: payment.productTotal,
             delivery_fee: payment.deliveryFee,
-            delivery_location: deliveryLocation,
-            service_fee: payment.serviceFee,
-            customer_total: payment.customerTotal
+            service_fee: payment.serviceFee
           }
         })
       }
     );
   } catch (error) {
-    console.error(
-      "Paystack connection error:",
-      error
-    );
+    console.error("Paystack connection error:", error);
 
     await supabase
       .from("domkings_orders")
-      .update({
-        payment_status: "failed"
-      })
+      .update({ payment_status: "failed" })
       .eq("id", order.id)
       .eq("payment_reference", reference);
 
@@ -964,8 +946,7 @@ if (action === "complete_order") {
     });
   }
 
-  const paystackData =
-    await paystackResponse.json();
+  const paystackData = await paystackResponse.json();
 
   if (
     !paystackResponse.ok ||
@@ -979,9 +960,7 @@ if (action === "complete_order") {
 
     await supabase
       .from("domkings_orders")
-      .update({
-        payment_status: "failed"
-      })
+      .update({ payment_status: "failed" })
       .eq("id", order.id)
       .eq("payment_reference", reference);
 
@@ -993,14 +972,10 @@ if (action === "complete_order") {
     });
   }
 
-  // Send the payment breakdown to the frontend.
   return res.json({
     success: true,
-    checkout_url:
-      paystackData.data.authorization_url,
-
+    checkout_url: paystackData.data.authorization_url,
     payment_reference: reference,
-
     payment_breakdown: {
       product_total: payment.productTotal,
       delivery_fee: payment.deliveryFee,
