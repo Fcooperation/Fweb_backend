@@ -69,21 +69,141 @@ function getDomkingsServiceFee(productTotal) {
   return 300;
 }
 
+
+/* =========================
+   DELIVERY FEE CALCULATOR
+========================= */
+
+// Lagos delivery areas.
+// Add more verified Lagos neighbourhoods here if needed.
+const LAGOS_AREAS = [
+  "lagos",
+  "ojo",
+  "alaba",
+  "ikeja",
+  "lekki",
+  "ajah",
+  "ikoyi",
+  "victoria island",
+  "surulere",
+  "yaba",
+  "mushin",
+  "apapa",
+  "ikorodu",
+  "oshodi",
+  "isolo",
+  "ikeja",
+  "agege",
+  "badagry",
+  "epe",
+  "amuwo odofin",
+  "festac",
+  "ajah",
+  "iyana ipaja",
+  "gbagada",
+  "maryland",
+  "ketu",
+  "magodo",
+  "berger"
+];
+
+function calculateDomkingsDeliveryFee(
+  deliveryLocation,
+  productType,
+  quantity
+) {
+  const location = String(
+    deliveryLocation || ""
+  ).trim().toLowerCase();
+
+  if (!location) {
+    throw new Error(
+      "Please set a delivery location before payment."
+    );
+  }
+
+  if (
+    !Number.isSafeInteger(quantity) ||
+    quantity < 1
+  ) {
+    throw new Error("Invalid order quantity.");
+  }
+
+  /*
+    Shop pickup:
+    The customer's saved location must identify
+    the DOMKINGS shop address.
+  */
+
+  if (
+    location.includes("shop12 oseni plaza")
+  ) {
+    return 0;
+  }
+
+  /*
+    Confirm that the destination is in Lagos.
+    Unknown destinations are rejected instead
+    of receiving an invented delivery fee.
+  */
+
+  const isLagos = LAGOS_AREAS.some(area =>
+    location.includes(area)
+  );
+
+  if (!isLagos) {
+    throw new Error(
+      "We cannot calculate delivery for this location yet. Please contact DOMKINGS to confirm the delivery fee."
+    );
+  }
+
+  /* POWERBANK DELIVERY PRICES */
+
+  if (productType === "powerbank") {
+    if (quantity <= 5) return 2000;
+    if (quantity <= 10) return 3000;
+    if (quantity <= 20) return 4500;
+    if (quantity <= 25) return 6000;
+
+    return 8000;
+  }
+
+  /* CHARGER DELIVERY PRICES */
+
+  if (productType === "charger") {
+    if (quantity <= 10) return 1500;
+    if (quantity <= 20) return 2000;
+
+    return 3000;
+  }
+
+  throw new Error(
+    "Unable to calculate delivery for this product type."
+  );
+}
+
 /* =========================
    PAYMENT AMOUNT CALCULATOR
 ========================= */
 
-function calculateDomkingsPayment(productTotal) {
-  const serviceFee = getDomkingsServiceFee(productTotal);
+function calculateDomkingsPayment(
+  productTotal,
+  deliveryFee
+) {
+  const serviceFee =
+    getDomkingsServiceFee(productTotal);
 
-  const customerTotal = productTotal + serviceFee;
+  const customerTotal =
+    productTotal + deliveryFee + serviceFee;
 
   return {
     productTotal,
+    deliveryFee,
     serviceFee,
     customerTotal
   };
 }
+
 
 /* =========================
    DOMKINGS
@@ -435,6 +555,7 @@ export default async function domkings(req, res) {
     status: order.status,
     payment_status: order.payment_status,
     delivery_location: order.delivery_location,
+    delivery_fee: order.delivery_fee,
     created_at: order.created_at,
     updated_at: order.updated_at
   }));
@@ -612,7 +733,255 @@ if (action === "complete_order") {
 
     await supabase
       .from("domkings_orders")
-      .update({ payment_status: "failed" })
+
+/* =========================
+   COMPLETE ORDER
+   INITIALIZE PAYMENT
+   WITH DELIVERY FEE
+========================= */
+
+if (action === "complete_order") {
+  const accountId = String(
+    req.body.account_id ?? ""
+  ).trim();
+
+  const orderId = Number(req.body.order_id);
+
+  const email = String(
+    req.body.email ?? ""
+  ).trim();
+
+  if (
+    !accountId ||
+    !Number.isSafeInteger(orderId) ||
+    orderId <= 0
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid order details."
+    });
+  }
+
+  if (
+    !email ||
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: "A valid email address is required."
+    });
+  }
+
+  if (!PAYSTACK_SECRET_KEY) {
+    throw new Error(
+      "Paystack secret key is not configured."
+    );
+  }
+
+  if (!DOMKINGS_CALLBACK_URL) {
+    throw new Error(
+      "DOMKINGS callback URL is not configured."
+    );
+  }
+
+  // Retrieve this customer's specific order.
+  const { data: order, error: orderError } =
+    await supabase
+      .from("domkings_orders")
+      .select("*")
+      .eq("id", orderId)
+      .eq("account_id", accountId)
+      .maybeSingle();
+
+  if (orderError) {
+    throw orderError;
+  }
+
+  if (!order) {
+    return res.status(404).json({
+      success: false,
+      message: "Order not found."
+    });
+  }
+
+  if (
+    order.status === "cancelled" ||
+    order.status === "completed"
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: "This order cannot be paid for."
+    });
+  }
+
+  if (order.payment_status === "paid") {
+    return res.status(400).json({
+      success: false,
+      message: "This order has already been paid for."
+    });
+  }
+
+  // A saved delivery location is required.
+  const deliveryLocation = String(
+    order.delivery_location || ""
+  ).trim();
+
+  if (!deliveryLocation) {
+    return res.status(400).json({
+      success: false,
+      message: "Please set your delivery location first."
+    });
+  }
+
+  // Retrieve the real product type from Supabase.
+  const { data: product, error: productError } =
+    await supabase
+      .from("domkings_products")
+      .select("id, type")
+      .eq("id", order.product_id)
+      .maybeSingle();
+
+  if (productError) {
+    throw productError;
+  }
+
+  if (!product) {
+    return res.status(404).json({
+      success: false,
+      message: "The ordered product could not be found."
+    });
+  }
+
+  const quantity = Number(order.quantity);
+
+  const productTotal = Math.round(
+    Number(order.unit_price) * quantity
+  );
+
+  if (
+    !Number.isSafeInteger(productTotal) ||
+    productTotal <= 0
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid order amount."
+    });
+  }
+
+  // Calculate delivery fee on the server.
+  let deliveryFee;
+
+  try {
+    deliveryFee = calculateDomkingsDeliveryFee(
+      deliveryLocation,
+      product.type,
+      quantity
+    );
+  } catch (error) {
+    return res.status(400).json({
+      success: false,
+      message: error.message
+    });
+  }
+
+  // Calculate the complete payment amount.
+  const payment = calculateDomkingsPayment(
+    productTotal,
+    deliveryFee
+  );
+
+  const reference =
+    `DK_${Date.now()}_${crypto
+      .randomBytes(6)
+      .toString("hex")}`;
+
+  // Save the payment breakdown against this order.
+  const { error: updateError } = await supabase
+    .from("domkings_orders")
+    .update({
+      payment_reference: reference,
+      payment_status: "pending",
+      payment_amount: payment.customerTotal,
+      delivery_fee: payment.deliveryFee,
+      service_fee: payment.serviceFee,
+      updated_at: new Date().toISOString()
+    })
+    .eq("id", order.id)
+    .eq("account_id", accountId);
+
+  if (updateError) {
+    throw updateError;
+  }
+
+  let paystackResponse;
+
+  try {
+    paystackResponse = await fetch(
+      `${PAYSTACK_BASE_URL}/transaction/initialize`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${PAYSTACK_SECRET_KEY}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          email,
+          amount: payment.customerTotal * 100,
+          currency: "NGN",
+          reference,
+          callback_url: DOMKINGS_CALLBACK_URL,
+          metadata: {
+            domkings_order_id: order.id,
+            domkings_account_id: accountId,
+            product_name: order.product_name,
+            product_id: order.product_id,
+            product_total: payment.productTotal,
+            delivery_fee: payment.deliveryFee,
+            delivery_location: deliveryLocation,
+            service_fee: payment.serviceFee,
+            customer_total: payment.customerTotal
+          }
+        })
+      }
+    );
+  } catch (error) {
+    console.error(
+      "Paystack connection error:",
+      error
+    );
+
+    await supabase
+      .from("domkings_orders")
+      .update({
+        payment_status: "failed"
+      })
+      .eq("id", order.id)
+      .eq("payment_reference", reference);
+
+    return res.status(502).json({
+      success: false,
+      message: "Could not contact Paystack. Please try again."
+    });
+  }
+
+  const paystackData =
+    await paystackResponse.json();
+
+  if (
+    !paystackResponse.ok ||
+    !paystackData.status ||
+    !paystackData.data?.authorization_url
+  ) {
+    console.error(
+      "Paystack initialization error:",
+      paystackData
+    );
+
+    await supabase
+      .from("domkings_orders")
+      .update({
+        payment_status: "failed"
+      })
       .eq("id", order.id)
       .eq("payment_reference", reference);
 
@@ -624,18 +993,23 @@ if (action === "complete_order") {
     });
   }
 
+  // Send the payment breakdown to the frontend.
   return res.json({
     success: true,
-    checkout_url: paystackData.data.authorization_url,
+    checkout_url:
+      paystackData.data.authorization_url,
+
     payment_reference: reference,
+
     payment_breakdown: {
       product_total: payment.productTotal,
+      delivery_fee: payment.deliveryFee,
       service_fee: payment.serviceFee,
-      
       total: payment.customerTotal
     }
   });
 }
+
 
     /* =========================
    VERIFY DOMKINGS PAYMENT
