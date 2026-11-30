@@ -424,18 +424,20 @@ export default async function domkings(req, res) {
       const hasMore = data.length > limit;
 
       const orders = data
-        .slice(0, limit)
-        .map(order => ({
-          id: order.id,
-          product_id: order.product_id,
-          product_name: order.product_name,
-          product_image: order.product_image,
-          unit_price: order.unit_price,
-          quantity: order.quantity,
-          status: order.status,
-          created_at: order.created_at,
-          updated_at: order.updated_at
-        }));
+  .slice(0, limit)
+  .map(order => ({
+    id: order.id,
+    product_id: order.product_id,
+    product_name: order.product_name,
+    product_image: order.product_image,
+    unit_price: order.unit_price,
+    quantity: order.quantity,
+    status: order.status,
+    payment_status: order.payment_status,
+    delivery_location: order.delivery_location,
+    created_at: order.created_at,
+    updated_at: order.updated_at
+  }));
 
       return res.json({
         success: true,
@@ -774,15 +776,18 @@ if (action === "verify_order_payment") {
   });
       }
 
-    
+
 /* =========================
    SET DELIVERY LOCATION
+   SAVE PER INDIVIDUAL ORDER
 ========================= */
 
 if (action === "set_delivery_location") {
   const accountId = String(
     req.body.account_id || ""
   ).trim();
+
+  const orderId = Number(req.body.order_id);
 
   const deliveryLocation = String(
     req.body.delivery_location || ""
@@ -796,6 +801,16 @@ if (action === "set_delivery_location") {
   }
 
   if (
+    !Number.isSafeInteger(orderId) ||
+    orderId <= 0
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid order ID."
+    });
+  }
+
+  if (
     deliveryLocation.length < 5 ||
     deliveryLocation.length > 500
   ) {
@@ -805,29 +820,66 @@ if (action === "set_delivery_location") {
     });
   }
 
-  const normalizeLocation = value =>
-    String(value || "")
-      .toLowerCase()
-      .replace(/[^a-z0-9]/g, "");
+  // Confirm that this order belongs to this customer.
+  const { data: order, error: orderError } =
+    await supabase
+      .from("domkings_orders")
+      .select("id, account_id, payment_status, status")
+      .eq("id", orderId)
+      .eq("account_id", accountId)
+      .maybeSingle();
 
-  const defaultPickupLocation =
-    "Shop12 Oseni Plaza beside New Age Plaza, Alaba International Market, Ojo-Lagos";
+  if (orderError) {
+    throw orderError;
+  }
 
-  const isPickupLocation =
-    normalizeLocation(deliveryLocation) ===
-    normalizeLocation(defaultPickupLocation);
+  if (!order) {
+    return res.status(404).json({
+      success: false,
+      message: "Order not found."
+    });
+  }
 
-  return res.status(200).json({
+  if (
+    order.status === "cancelled" ||
+    order.status === "completed"
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: "Delivery location cannot be changed for this order."
+    });
+  }
+
+  // Save the address against this specific order.
+  const { data: updatedOrder, error: updateError } =
+    await supabase
+      .from("domkings_orders")
+      .update({
+        delivery_location: deliveryLocation,
+        updated_at: new Date().toISOString()
+      })
+      .eq("id", orderId)
+      .eq("account_id", accountId)
+      .select("id, delivery_location")
+      .single();
+
+  if (updateError) {
+    console.error(
+      "DOMKINGS delivery location update error:",
+      updateError
+    );
+
+    throw updateError;
+  }
+
+  return res.json({
     success: true,
-    message: isPickupLocation
-      ? "Alaba pickup location selected."
-      : "Delivery location received successfully.",
-    delivery_location: deliveryLocation,
-    location_type: isPickupLocation
-      ? "pickup"
-      : "delivery"
+    message: "Delivery location saved successfully.",
+    order_id: updatedOrder.id,
+    delivery_location: updatedOrder.delivery_location
   });
 }
+
 
 
     return res.status(400).json({
