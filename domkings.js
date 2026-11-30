@@ -299,6 +299,18 @@ export default async function domkings(req, res) {
       ).trim();
 
       const productId = Number(req.body.product_id);
+      const quantity = Number(req.body.quantity);
+
+      if (
+  !Number.isSafeInteger(quantity) ||
+  quantity < 1 ||
+  quantity > 1000
+) {
+  return res.status(400).json({
+    success: false,
+    message: "Please select a valid quantity."
+  });
+      }
 
       if (!accountId) {
         return res.status(400).json({
@@ -318,12 +330,13 @@ export default async function domkings(req, res) {
       }
 
       const { data, error } = await supabase.rpc(
-        "create_domkings_order",
-        {
-          p_account_id: accountId,
-          p_product_id: productId
-        }
-      );
+  "create_domkings_order",
+  {
+    p_account_id: accountId,
+    p_product_id: productId,
+    p_quantity: quantity
+  }
+);
 
       if (error) {
         console.error("DOMKINGS order error:", error);
