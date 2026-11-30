@@ -571,170 +571,7 @@ export default async function domkings(req, res) {
       });
     }
 
-    /* =========================
-   COMPLETE ORDER - INITIALIZE PAYMENT
-========================= */
 
-if (action === "complete_order") {
-  const accountId = String(
-    req.body.account_id ?? ""
-  ).trim();
-
-  const orderId = Number(req.body.order_id);
-
-  const email = String(
-    req.body.email ?? ""
-  ).trim();
-
-  if (!accountId || !Number.isSafeInteger(orderId) || orderId <= 0) {
-    return res.status(400).json({
-      success: false,
-      message: "Invalid order details."
-    });
-  }
-
-  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    return res.status(400).json({
-      success: false,
-      message: "A valid email address is required for payment."
-    });
-  }
-
-  if (!PAYSTACK_SECRET_KEY) {
-    throw new Error("Paystack secret key is not configured.");
-  }
-
-  if (!DOMKINGS_CALLBACK_URL) {
-    throw new Error("DOMKINGS callback URL is not configured.");
-  }
-
-  // Retrieve the order from the database.
-  const { data: order, error: orderError } = await supabase
-    .from("domkings_orders")
-    .select("*")
-    .eq("id", orderId)
-    .eq("account_id", accountId)
-    .maybeSingle();
-
-  if (orderError) {
-    throw orderError;
-  }
-
-  if (!order) {
-    return res.status(404).json({
-      success: false,
-      message: "Order not found."
-    });
-  }
-
-  if (
-    order.status === "cancelled" ||
-    order.status === "completed"
-  ) {
-    return res.status(400).json({
-      success: false,
-      message: "This order cannot be paid for."
-    });
-  }
-
-  if (order.payment_status === "paid") {
-    return res.status(400).json({
-      success: false,
-      message: "This order has already been paid for."
-    });
-  }
-
-  const productTotal = Math.round(
-    Number(order.unit_price) * Number(order.quantity)
-  );
-
-  if (
-    !Number.isSafeInteger(productTotal) ||
-    productTotal <= 0
-  ) {
-    return res.status(400).json({
-      success: false,
-      message: "Invalid order amount."
-    });
-  }
-
-  const payment = calculateDomkingsPayment(
-    productTotal
-  );
-
-  const reference =
-  `DK_${Date.now()}_${crypto
-    .randomBytes(6)
-    .toString("hex")}`;
-
-  // Save payment details before contacting Paystack.
-  const { error: updateError } = await supabase
-    .from("domkings_orders")
-    .update({
-      payment_reference: reference,
-      payment_status: "pending",
-      payment_amount: payment.customerTotal,
-      service_fee: payment.serviceFee,
-      paystack_fee: payment.paystackFee
-    })
-    .eq("id", order.id)
-    .eq("account_id", accountId);
-
-  if (updateError) {
-    throw updateError;
-  }
-
-  let paystackResponse;
-
-  try {
-    paystackResponse = await fetch(
-      `${PAYSTACK_BASE_URL}/transaction/initialize`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${PAYSTACK_SECRET_KEY}`,
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          email,
-          amount: payment.customerTotal * 100,
-          currency: "NGN",
-          reference,
-          callback_url: DOMKINGS_CALLBACK_URL,
-          metadata: {
-            domkings_order_id: order.id,
-            domkings_account_id: accountId,
-            product_name: order.product_name,
-            product_id: order.product_id,
-            product_total: payment.productTotal,
-            service_fee: payment.serviceFee,
-            paystack_fee: payment.paystackFee
-          }
-        })
-      }
-    );
-  } catch (error) {
-    console.error("Paystack connection error:", error);
-
-    return res.status(502).json({
-      success: false,
-      message: "Could not contact Paystack. Please try again."
-    });
-  }
-
-  const paystackData = await paystackResponse.json();
-
-  if (
-    !paystackResponse.ok ||
-    !paystackData.status ||
-    !paystackData.data?.authorization_url
-  ) {
-    console.error("Paystack initialization error:", paystackData);
-
-    await supabase
-      .from("domkings_orders")
-
-  
 /* =========================
    COMPLETE ORDER
    INITIALIZE PAYMENT
@@ -763,10 +600,7 @@ if (action === "complete_order") {
     });
   }
 
-  if (
-    !email ||
-    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
-  ) {
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return res.status(400).json({
       success: false,
       message: "A valid email address is required."
@@ -814,7 +648,6 @@ if (action === "complete_order") {
     });
   }
 
-  // Require a saved delivery location.
   const deliveryLocation = String(
     order.delivery_location || ""
   ).trim();
@@ -822,11 +655,11 @@ if (action === "complete_order") {
   if (!deliveryLocation) {
     return res.status(400).json({
       success: false,
-      message: "Please set your delivery location first."
+      message: "Please save your delivery location first."
     });
   }
 
-  // Get the actual product type from the database.
+  // Retrieve the product type from the database.
   const { data: product, error: productError } =
     await supabase
       .from("domkings_products")
@@ -859,7 +692,7 @@ if (action === "complete_order") {
     });
   }
 
-  // Calculate delivery fee using the saved address.
+  // Calculate delivery fee on the server.
   let deliveryFee;
 
   try {
@@ -875,7 +708,7 @@ if (action === "complete_order") {
     });
   }
 
-  // Calculate the complete payment.
+  // Calculate product + delivery + service fee.
   const payment = calculateDomkingsPayment(
     productTotal,
     deliveryFee
@@ -886,7 +719,7 @@ if (action === "complete_order") {
       .randomBytes(6)
       .toString("hex")}`;
 
-  // Save the payment breakdown.
+  // Save payment details.
   const { error: updateError } =
     await supabase
       .from("domkings_orders")
@@ -903,7 +736,7 @@ if (action === "complete_order") {
 
   if (updateError) throw updateError;
 
-  // Initialize Paystack.
+  // Initialize Paystack payment.
   let paystackResponse;
 
   try {
@@ -932,21 +765,28 @@ if (action === "complete_order") {
       }
     );
   } catch (error) {
-    console.error("Paystack connection error:", error);
+    console.error(
+      "Paystack connection error:",
+      error
+    );
 
     await supabase
       .from("domkings_orders")
-      .update({ payment_status: "failed" })
+      .update({
+        payment_status: "failed"
+      })
       .eq("id", order.id)
       .eq("payment_reference", reference);
 
     return res.status(502).json({
       success: false,
-      message: "Could not contact Paystack. Please try again."
+      message:
+        "Could not contact Paystack. Please try again."
     });
   }
 
-  const paystackData = await paystackResponse.json();
+  const paystackData =
+    await paystackResponse.json();
 
   if (
     !paystackResponse.ok ||
@@ -960,7 +800,9 @@ if (action === "complete_order") {
 
     await supabase
       .from("domkings_orders")
-      .update({ payment_status: "failed" })
+      .update({
+        payment_status: "failed"
+      })
       .eq("id", order.id)
       .eq("payment_reference", reference);
 
@@ -974,7 +816,8 @@ if (action === "complete_order") {
 
   return res.json({
     success: true,
-    checkout_url: paystackData.data.authorization_url,
+    checkout_url:
+      paystackData.data.authorization_url,
     payment_reference: reference,
     payment_breakdown: {
       product_total: payment.productTotal,
@@ -986,8 +829,8 @@ if (action === "complete_order") {
 }
 
 
-    /* =========================
-   VERIFY DOMKINGS PAYMENT
+/* =========================
+   VERIFY ORDER PAYMENT
 ========================= */
 
 if (action === "verify_order_payment") {
@@ -996,42 +839,49 @@ if (action === "verify_order_payment") {
   ).trim();
 
   const reference = String(
-    req.body.reference ?? ""
+    req.body.payment_reference ?? ""
   ).trim();
 
   if (!accountId || !reference) {
     return res.status(400).json({
       success: false,
-      message: "Account ID and payment reference are required."
+      message:
+        "Account ID and payment reference are required."
     });
   }
 
-  const { data: order, error: orderError } = await supabase
-    .from("domkings_orders")
-    .select("*")
-    .eq("account_id", accountId)
-    .eq("payment_reference", reference)
-    .maybeSingle();
+  const { data: order, error: orderError } =
+    await supabase
+      .from("domkings_orders")
+      .select("*")
+      .eq("account_id", accountId)
+      .eq("payment_reference", reference)
+      .maybeSingle();
 
-  if (orderError) {
-    throw orderError;
-  }
+  if (orderError) throw orderError;
 
   if (!order) {
     return res.status(404).json({
       success: false,
-      message: "Payment order not found."
+      message: "Order not found."
     });
   }
 
-  // Make verification safe to repeat.
   if (order.payment_status === "paid") {
     return res.json({
       success: true,
-      message: "This order has already been paid for.",
+      message:
+        "This payment has already been verified.",
       order_id: order.id,
-      payment_status: "paid"
+      payment_status: "paid",
+      order_status: order.status
     });
+  }
+
+  if (!PAYSTACK_SECRET_KEY) {
+    throw new Error(
+      "Paystack secret key is not configured."
+    );
   }
 
   const verifyResponse = await fetch(
@@ -1039,38 +889,49 @@ if (action === "verify_order_payment") {
     {
       method: "GET",
       headers: {
-        Authorization: `Bearer ${PAYSTACK_SECRET_KEY}`
+        Authorization:
+          `Bearer ${PAYSTACK_SECRET_KEY}`
       }
     }
   );
 
-  const verifyData = await verifyResponse.json();
+  const verifyData =
+    await verifyResponse.json();
 
   if (
     !verifyResponse.ok ||
     !verifyData.status ||
-    verifyData.data?.status !== "success"
+    !verifyData.data
   ) {
     return res.status(400).json({
       success: false,
-      message: "Payment has not been confirmed."
+      message:
+        "Unable to verify this payment with Paystack."
     });
   }
 
   const transaction = verifyData.data;
 
   const expectedAmount =
-    Math.round(Number(order.payment_amount) * 100);
+    Math.round(
+      Number(order.payment_amount) * 100
+    );
 
   const verifiedOrderId = Number(
     transaction.metadata?.domkings_order_id
   );
 
+  const verifiedAccountId = String(
+    transaction.metadata?.domkings_account_id ?? ""
+  );
+
   if (
+    transaction.status !== "success" ||
     transaction.reference !== reference ||
     transaction.currency !== "NGN" ||
     Number(transaction.amount) !== expectedAmount ||
-    verifiedOrderId !== Number(order.id)
+    verifiedOrderId !== Number(order.id) ||
+    verifiedAccountId !== accountId
   ) {
     console.error(
       "DOMKINGS payment verification mismatch:",
@@ -1084,46 +945,48 @@ if (action === "verify_order_payment") {
 
     return res.status(400).json({
       success: false,
-      message: "Payment details could not be verified."
+      message:
+        "Payment details could not be verified."
     });
   }
 
-  // Mark payment as paid. The order is confirmed,
-  // not delivered or completed yet.
-  const { data: updatedOrder, error: updateError } =
-    await supabase
-      .from("domkings_orders")
-      .update({
-        payment_status: "paid",
-        status: "confirmed",
-        updated_at: new Date().toISOString()
-      })
-      .eq("id", order.id)
-      .eq("account_id", accountId)
-      .eq("payment_reference", reference)
-      .neq("payment_status", "paid")
-      .select()
-      .maybeSingle();
+  // Confirm the order only after successful verification.
+  const {
+    data: updatedOrder,
+    error: updateError
+  } = await supabase
+    .from("domkings_orders")
+    .update({
+      payment_status: "paid",
+      status: "confirmed",
+      updated_at: new Date().toISOString()
+    })
+    .eq("id", order.id)
+    .eq("account_id", accountId)
+    .eq("payment_reference", reference)
+    .neq("payment_status", "paid")
+    .select()
+    .maybeSingle();
 
-  if (updateError) {
-    throw updateError;
-  }
+  if (updateError) throw updateError;
 
   if (!updatedOrder) {
     return res.status(409).json({
       success: false,
-      message: "Unable to update this order. Please check its payment status."
+      message:
+        "Unable to update this order. Please check its payment status."
     });
   }
 
   return res.json({
     success: true,
-    message: "Payment verified successfully.",
+    message:
+      "Payment verified successfully.",
     order_id: updatedOrder.id,
     payment_status: "paid",
     order_status: updatedOrder.status
   });
-      }
+}
 
 
 /* =========================
