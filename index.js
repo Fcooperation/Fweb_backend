@@ -166,6 +166,9 @@ app.get("/fimages", async (req, res) => {
   }
 });
 
+// TEMPORARY VAPID KEY GENERATOR
+app.post("/generate-keys", generateKeys);
+
 // ------------------------------
 // FVideos get route
 // ------------------------------
