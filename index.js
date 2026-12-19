@@ -79,6 +79,7 @@ import { faiGameTest } from "./fai-game-test.js";
 import fmarketWithdraw from "./fmarket-withdraw.js";
 import faiGenerateNotesRouter from "./fai-generate-notes.js";
 import domkings from "./domkings.js";
+import generateKeys from "./generate-keys.js";
 
 const app = express();
 const PORT = process.env.PORT || 3000;
