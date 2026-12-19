@@ -1,40 +1,36 @@
 
 import webpush from "web-push";
 
+let vapidKeys = null;
+
 export default function generateKeys(req, res) {
   try {
-    const setupSecret = process.env.KEY_GENERATION_SECRET;
+    if (!vapidKeys) {
+      vapidKeys = webpush.generateVAPIDKeys();
 
-    if (!setupSecret) {
-      return res.status(503).json({
-        success: false,
-        error: "Key generation is disabled."
-      });
+      console.log("FStudy VAPID keys generated.");
     }
-
-    if (req.headers["x-setup-secret"] !== setupSecret) {
-      return res.status(403).json({
-        success: false,
-        error: "Invalid setup secret."
-      });
-    }
-
-    const keys = webpush.generateVAPIDKeys();
-
-    console.log("VAPID keys generated successfully.");
 
     return res.json({
       success: true,
-      publicKey: keys.publicKey,
-      privateKey: keys.privateKey
+      publicKey: vapidKeys.publicKey,
+      privateKey: vapidKeys.privateKey
     });
 
   } catch (error) {
-    console.error("VAPID generation error:", error.message);
+    console.error("VAPID error:", error.message);
 
     return res.status(500).json({
       success: false,
       error: "Unable to generate VAPID keys."
     });
   }
+}
+
+export function getVapidKeys() {
+  if (!vapidKeys) {
+    vapidKeys = webpush.generateVAPIDKeys();
+  }
+
+  return vapidKeys;
 }
