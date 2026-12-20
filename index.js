@@ -233,6 +233,8 @@ app.post("/save-push-subscription", async (req, res) => {
     user_id: null,
     device_id,
     endpoint: subscription.endpoint,
+    p256dh: subscription.keys.p256dh,
+    auth: subscription.keys.auth,
     subscription
   });
     if (error) throw error;
