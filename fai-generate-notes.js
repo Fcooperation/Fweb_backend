@@ -2,8 +2,71 @@
 import "dotenv/config";
 import express from "express";
 import multer from "multer";
+import webpush from "web-push";
+import { createClient } from "@supabase/supabase-js";
 
 const router = express.Router();
+
+/* =========================
+   PUSH NOTIFICATION SETUP
+========================= */
+
+const supabase = createClient(
+  process.env.SUPABASE_URL,
+  process.env.SUPABASE_KEY
+);
+
+webpush.setVapidDetails(
+  "mailto:thefcooperation@gmail.com",
+  process.env.VAPID_PUBLIC_KEY,
+  process.env.VAPID_PRIVATE_KEY
+);
+
+/* =========================
+   SEND PUSH NOTIFICATION
+========================= */
+
+async function sendPushNotification(deviceId, title, body) {
+  try {
+    if (!deviceId) {
+      console.log("No device ID supplied. Push skipped.");
+      return false;
+    }
+
+    // Retrieve this device's subscription
+    const { data, error } = await supabase
+      .from("fai_push_subscriptions")
+      .select("subscription")
+      .eq("device_id", deviceId)
+      .limit(1)
+      .maybeSingle();
+
+    if (error) throw error;
+
+    if (!data?.subscription) {
+      console.log("No push subscription found for:", deviceId);
+      return false;
+    }
+
+    // Send notification to the device
+    await webpush.sendNotification(
+      data.subscription,
+      JSON.stringify({
+        title,
+        body,
+        url: "/study"
+      })
+    );
+
+    console.log("Push notification sent:", title);
+
+    return true;
+
+  } catch (error) {
+    console.error("Push notification failed:", error.message);
+    return false;
+  }
+}
 
 const MODELS = [
   "gemini-3.5-flash",
@@ -99,8 +162,15 @@ router.post(
       }
 
       const topic = String(req.body.topic || "").trim();
-      const noteContent = String(req.body.note_content || "").trim();
-      const files = req.files || [];
+const noteContent = String(req.body.note_content || "").trim();
+const deviceId = String(req.body.device_id || "").trim();
+const files = req.files || [];
+
+      await sendPushNotification(
+  deviceId,
+  "FAI is getting started",
+  "Your study notes are being prepared. 10% complete."
+);
 
       if (!topic) {
         return res.status(400).json({
@@ -142,6 +212,12 @@ router.post(
       ========================= */
 
       const parts = [];
+
+      await sendPushNotification(
+  deviceId,
+  "FAI: Preparing materials",
+  "Your notes and uploaded files are being organised. 25% complete."
+);
 
       parts.push({
         text: `
@@ -347,6 +423,12 @@ ${file.buffer.toString("utf8")}
         });
       }
 
+      await sendPushNotification(
+  deviceId,
+  "FAI: Materials ready",
+  "Your materials have been processed. FAI is preparing to analyse them. 45% complete."
+);
+
       /* =========================
          ROUND ROBIN MODEL SELECTION
       ========================= */
@@ -370,6 +452,12 @@ ${file.buffer.toString("utf8")}
       let lastError = "All Gemini models failed.";
       const attemptedModels = [];
 
+await sendPushNotification(
+  deviceId,
+  "FAI: Analysing your materials",
+  "FAI is now processing your study materials with AI. 65% complete."
+);
+      
       /* =========================
          TRY MODELS
       ========================= */
@@ -452,10 +540,20 @@ ${file.buffer.toString("utf8")}
             `FAI successfully generated notes using ${model}`
           );
 
+          await sendPushNotification(
+  deviceId,
+  "FAI: Final checks",
+  "Your study notes have been generated and are being checked. 85% complete."
+);
+
           /* =========================
              RETURN ADMIN-COMPATIBLE NOTE
           ========================= */
-
+await sendPushNotification(
+  deviceId,
+  "FAI: Notes completed",
+  "Your study notes are ready. 100% complete."
+);
           return res.status(200).json({
             success: true,
 
@@ -490,6 +588,12 @@ ${file.buffer.toString("utf8")}
           );
         }
       }
+
+      await sendPushNotification(
+  deviceId,
+  "FAI: Generation failed",
+  "FAI couldn't generate your study notes. Please try again."
+);
 
       return res.status(502).json({
         success: false,
