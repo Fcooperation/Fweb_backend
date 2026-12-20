@@ -209,6 +209,44 @@ app.get("/fvids", async (req, res) => {
   }
 });
 
+
+app.post("/save-push-subscription", async (req, res) => {
+  try {
+    const { device_id, subscription } = req.body;
+
+    if (!device_id || !subscription?.endpoint || !subscription?.keys?.p256dh || !subscription?.keys?.auth) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid subscription."
+      });
+    }
+
+    const { error } = await supabase
+      .from("fai_push_subscriptions")
+      .insert({
+        user_id: null,
+        device_id,
+        subscription
+      });
+
+    if (error) throw error;
+
+    res.json({
+      success: true,
+      message: "Subscription saved."
+    });
+
+  } catch (error) {
+    console.error("Push subscription error:", error);
+
+    res.status(500).json({
+      success: false,
+      message: "Could not save subscription."
+    });
+  }
+});
+
+
 // LOGIN ROUTE
 app.post("/login", (req, res) => {
   login(req, res);
