@@ -228,13 +228,13 @@ app.post("/save-push-subscription", async (req, res) => {
     }
 
     const { error } = await supabase
-      .from("fai_push_subscriptions")
-      .insert({
-        user_id: null,
-        device_id,
-        subscription
-      });
-
+  .from("fai_push_subscriptions")
+  .insert({
+    user_id: null,
+    device_id,
+    endpoint: subscription.endpoint,
+    subscription
+  });
     if (error) throw error;
 
     res.json({
