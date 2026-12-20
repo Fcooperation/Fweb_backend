@@ -1,6 +1,7 @@
 import express from "express";
 import cors from "cors";
 import multer from "multer";
+import { createClient } from "@supabase/supabase-js";
 import { handleSearch } from "./fcrawler.js";
 import login from "./login.js";
 import signup from "./signup.js";
@@ -83,6 +84,11 @@ import generateKeys from "./generate-keys.js";
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+
+const supabase = createClient(
+  process.env.SUPABASE_URL,
+  process.env.SUPABASE_KEY
+);
 
 app.use(cors());
 app.use(express.json());
